@@ -193,7 +193,8 @@ impl LinearStrategy {
         }
 
         if den == 0.0 {
-            return Some((ybar / n_trees + noise, 0.0));
+            // ybar is already scaled and includes the noise.
+            return Some((ybar, 0.0));
         }
         let b = num / den;
         let a = ybar - b * xbar;
@@ -416,6 +417,17 @@ mod tests {
 
 
     // 1d-intercept + slope
+    #[test]
+    fn test_fit_linear_1d_constant_x_uses_scaled_mean() {
+        // All x values are equal, so there is no slope to fit and the
+        // intercept should be the scaled mean of y plus the noise.
+        let x = [1.0, 1.0, 1.0];
+        let y = [2.0, 4.0, 6.0];
+        let (a, b) = LinearStrategy::fit_linear_1d(&x, &y, 0.5, 2).unwrap();
+        assert!((a - 2.5).abs() < 1e-12, "intercept was {a}");
+        assert_eq!(b, 0.0);
+    }
+
     #[test]
     fn test_linear_fit() {
 
