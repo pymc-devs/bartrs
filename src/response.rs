@@ -161,17 +161,24 @@ impl ResponseStrategy for MotrStrategy {
 pub struct LinearStrategy;
 
 impl LinearStrategy {
+    /// Mean of `y` divided by the number of trees, plus `noise`: the constant
+    /// leaf value used when a linear fit is not possible.
+    fn scaled_mean(y: &[f64], noise: f64, n_trees: usize) -> f64 {
+        let mean = y.iter().sum::<f64>() / y.len() as f64;
+        mean / n_trees as f64 + noise
+    }
+
     fn fit_linear_1d(x: &[f64], y: &[f64], noise: f64, n_trees: usize) -> Option<(f64, f64)> {
         if x.len() != y.len() || x.is_empty() {
             return None;
         }
 
         if y.len() < 3 {
-            let a = y.iter().sum::<f64>() / y.len() as f64 / n_trees as f64 + noise;
-            return Some((a, 0.0));
+            return Some((Self::scaled_mean(y, noise, n_trees), 0.0));
         }
 
-        let y_scaled: Vec<f64> = y.iter().map(|&v| v / n_trees as f64 + noise).collect();
+        let n_trees = n_trees as f64;
+        let y_scaled: Vec<f64> = y.iter().map(|&v| v / n_trees + noise).collect();
 
         let n = x.len() as f64;
         let xbar = x.iter().sum::<f64>() / n;
@@ -179,15 +186,28 @@ impl LinearStrategy {
 
         let mut num = 0.0;
         let mut den = 0.0;
-        for i in 0..x.len() {
-            let xd = x[i] - xbar;
-            num += xd * (y_scaled[i] - ybar);
+        for (&xi, &yi) in x.iter().zip(&y_scaled) {
+            let xd = xi - xbar;
+            num += xd * (yi - ybar);
             den += xd * xd;
         }
 
-        let b = if den == 0.0 { return Some((ybar / n_trees as f64 + noise, 0.0)) } else { num / den };
+        if den == 0.0 {
+            return Some((ybar / n_trees + noise, 0.0));
+        }
+        let b = num / den;
         let a = ybar - b * xbar;
         Some((a, b))
+    }
+
+    /// Intercept and slope for one side of a split: zero for an empty leaf,
+    /// otherwise a linear fit, falling back to the scaled mean.
+    fn fit_leaf(x: &[f64], y: &[f64], noise: f64, n_trees: usize) -> (f64, f64) {
+        if y.is_empty() {
+            return (0.0, 0.0);
+        }
+        Self::fit_linear_1d(x, y, noise, n_trees)
+            .unwrap_or_else(|| (Self::scaled_mean(y, noise, n_trees), 0.0))
     }
 }
 
@@ -246,28 +266,8 @@ impl ResponseStrategy for LinearStrategy {
                 .map(|&i| unsafe { *sum_trees.uget([o, i]) })
                 .collect();
 
-            // empty leaf -> zero
-            // 1 point or <3 points, constant mean
-            // otherwise linear fit
-            let (a_l, b_l) = if y_left.is_empty() {
-                (0.0, 0.0)
-            } else if y_left.len() < 3 {
-                Self::fit_linear_1d(&x_left, &y_left, noise_l, n_trees).unwrap_or_else(|| (y_left.iter().sum::<f64>() / y_left.len() as f64 / n_trees as f64 + noise_l, 0.0))
-            } else {
-                let (a, b) = Self::fit_linear_1d(&x_left, &y_left, noise_l, n_trees)
-                    .unwrap_or_else(|| (y_left.iter().sum::<f64>() / y_left.len() as f64 / n_trees as f64 + noise_l, 0.0));
-                (a, b)
-            };
-
-            let (a_r, b_r) = if y_right.is_empty() {
-                (0.0, 0.0)
-            } else if y_right.len() < 3 {
-                Self::fit_linear_1d(&x_right, &y_right, noise_r, n_trees).unwrap_or_else(|| (y_right.iter().sum::<f64>() / y_right.len() as f64 / n_trees as f64 + noise_r, 0.0))
-            } else {
-                let (a, b) = Self::fit_linear_1d(&x_right, &y_right, noise_r, n_trees)
-                    .unwrap_or_else(|| (y_right.iter().sum::<f64>() / y_right.len() as f64 / n_trees as f64 + noise_r, 0.0));
-                (a, b)
-            };
+            let (a_l, b_l) = Self::fit_leaf(&x_left, &y_left, noise_l, n_trees);
+            let (a_r, b_r) = Self::fit_leaf(&x_right, &y_right, noise_r, n_trees);
 
             left_intercepts.push(a_l);
             left_slopes.push(b_l);
