@@ -237,6 +237,10 @@ impl PySampler {
         }
     }
 
+    fn setup_chain_rng(&mut self, seed: u64) {
+        self.rng = SmallRng::seed_from_u64(seed);
+    }
+
     #[pyo3(signature = (tune = None))]
     #[allow(clippy::type_complexity)]
     fn step<'py>(

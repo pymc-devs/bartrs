@@ -284,6 +284,7 @@ class PGBART(ArrayStepShared):
     def setup_chain(self, rng: np.random.Generator, tune: int, draws: int) -> None:
         # Maybe we use the _rng in later versions
         self.n_draws = draws
+        self.pg_bart.setup_chain_rng(rng.bit_generator.random_raw())
         self.pg_bart.reserve_draws(draws)
 
 def calculate_max_tree_depth(alpha: float, beta: float, probs_leaf: float) -> int:
