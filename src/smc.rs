@@ -271,3 +271,148 @@ pub fn normalize_weights_inplace(weights: &mut [f64]) {
         *w /= sum;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
+    // Step CDF: zero up to `jump`, then constant at `total` from `jump` on.
+    fn step_cdf(len: usize, jump: usize, total: f64) -> Vec<f64> {
+        (0..len)
+            .map(|i| if i < jump { 0.0 } else { total })
+            .collect()
+    }
+
+    fn assert_step_cdf_samples_jump_feature(jump: usize, total: f64, seed: u64) {
+        let cdf = step_cdf(5, jump, total);
+        let mut rng = StdRng::seed_from_u64(seed);
+
+        for _ in 0..1_000 {
+            assert_eq!(sample_feature_from_probs(&mut rng, &cdf), jump);
+        }
+    }
+
+    // Step CDF behaviour
+    #[test]
+    fn test_sample_feature_from_probs_step_cdf_first_feature() {
+        assert_step_cdf_samples_jump_feature(0, 1.0, 3);
+    }
+
+    #[test]
+    fn test_sample_feature_from_probs_step_cdf_middle_feature() {
+        assert_step_cdf_samples_jump_feature(2, 1.0, 17);
+    }
+
+    #[test]
+    fn test_sample_feature_from_probs_step_cdf_last_feature() {
+        assert_step_cdf_samples_jump_feature(4, 1.0, 23);
+    }
+
+    #[test]
+    fn test_sample_feature_from_probs_step_cdf_unnormalized_total() {
+        // The CDF need not end at one; sampling scales by its last value.
+        assert_step_cdf_samples_jump_feature(3, 2.5, 29);
+    }
+
+    #[test]
+    fn test_sample_feature_from_probs_degenerate_cdf() {
+        let mut rng = StdRng::seed_from_u64(31);
+
+        assert_eq!(sample_feature_from_probs(&mut rng, &[]), 0);
+        assert_eq!(sample_feature_from_probs(&mut rng, &[0.0, 0.0, 0.0]), 0);
+    }
+
+    #[test]
+    fn test_sample_feature_from_probs_seeded_frequencies() {
+        let cdf = [0.25, 0.5, 0.75, 1.0];
+        let mut rng = StdRng::seed_from_u64(37);
+        let mut counts = [0usize; 4];
+        let repetitions = 20_000;
+
+        for _ in 0..repetitions {
+            let index = sample_feature_from_probs(&mut rng, &cdf);
+            assert!(index < cdf.len());
+            counts[index] += 1;
+        }
+
+        for (index, &count) in counts.iter().enumerate() {
+            let observed = count as f64 / repetitions as f64;
+            assert!(
+                (observed - 0.25).abs() < 0.02,
+                "index {index}: expected frequency 0.25, observed {observed}",
+            );
+        }
+    }
+
+    fn assert_sums_to_one(log_weights: &[f64]) {
+        let mut weights = log_weights.to_vec();
+
+        normalize_weights_inplace(&mut weights);
+
+        assert_eq!(weights.len(), log_weights.len());
+        assert!(
+            weights
+                .iter()
+                .all(|w| w.is_finite() && (0.0..=1.0).contains(w)),
+            "weights should be finite probabilities, got {weights:?}",
+        );
+        let sum: f64 = weights.iter().sum();
+        assert!(
+            (sum - 1.0).abs() < 1e-12,
+            "weights should sum to one, got sum {sum} from {log_weights:?}",
+        );
+    }
+
+    // Normalization sums to one
+    #[test]
+    fn test_normalize_weights_inplace_sums_to_one() {
+        assert_sums_to_one(&[0.0, 0.0]);
+        assert_sums_to_one(&[1.0, 2.0, 3.0, 4.0]);
+        assert_sums_to_one(&[-5.0, 0.0, 5.0]);
+        assert_sums_to_one(&[-100.0, -50.0, -1.0]);
+        assert_sums_to_one(&[0.3, -1.2, 4.5, 0.0, -0.7, 2.2]);
+    }
+
+    #[test]
+    fn test_normalize_weights_inplace_equal_weights_are_uniform() {
+        let mut weights = [1.5, 1.5, 1.5, 1.5];
+
+        normalize_weights_inplace(&mut weights);
+
+        for w in weights {
+            assert!((w - 0.25).abs() < 1e-12, "expected 0.25, got {w}");
+        }
+    }
+
+    #[test]
+    fn test_normalize_weights_inplace_known_values() {
+        // exp(ln 2) : exp(0) = 2 : 1, so the normalized weights are 2/3 and 1/3.
+        let mut weights = [2.0f64.ln(), 0.0];
+
+        normalize_weights_inplace(&mut weights);
+
+        assert!((weights[0] - 2.0 / 3.0).abs() < 1e-12);
+        assert!((weights[1] - 1.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_normalize_weights_inplace_single_weight() {
+        let mut weights = [42.0];
+
+        normalize_weights_inplace(&mut weights);
+
+        assert_eq!(weights, [1.0]);
+    }
+
+    #[test]
+    fn test_normalize_weights_inplace_large_log_weights_are_stable() {
+        // Without the log-sum-exp shift these would overflow to infinity.
+        let mut weights = [1_000.0, 1_000.0];
+
+        normalize_weights_inplace(&mut weights);
+
+        assert_eq!(weights, [0.5, 0.5]);
+    }
+}
