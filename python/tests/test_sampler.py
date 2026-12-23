@@ -55,3 +55,21 @@ def test_coal():
             step=[PGBART([mu], batch=BATCH_SIZE, num_particles=NUM_PARTICLES)],
             random_seed=RANDOM_SEED,
         )
+
+
+def test_for_identical_chains():
+    rng = np.random.default_rng(0)
+    X = rng.uniform(0, 1, (100, 1))
+    Y = rng.normal(np.sin(3 * X[:, 0]), 0.3)
+
+    with pm.Model() as model:
+        mu = pmb.BART("mu", X, Y, m=10)
+        y = pm.Normal("y", mu=mu, sigma=0.3, observed=Y)
+
+        idata = pm.sample(
+            tune=50,
+            draws=50,
+            chains=2,
+            cores=2,
+        )
+    assert not np.array_equal(idata.posterior["mu"].sel(chain=0), idata.posterior["mu"].sel(chain=1))
